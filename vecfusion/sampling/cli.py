@@ -10,23 +10,23 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     import numpy as np
+    import torch
     from omegaconf import DictConfig
 
-    from .raster import RasterSampler
 
 LOGGER = logging.getLogger(__name__)
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_parser(stage: str = "raster", description: str | None = None) -> argparse.ArgumentParser:
     """Build the sampling CLI without importing model or rendering libraries."""
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=description or __doc__)
     parser.add_argument(
         "-r",
         "--resume",
         "--checkpoint",
         type=Path,
         required=True,
-        help="Raster checkpoint or training run directory.",
+        help=f"{stage.title()} checkpoint or training run directory.",
     )
     parser.add_argument(
         "--config", type=Path, help="Training YAML; selects its validation index by default."
@@ -42,7 +42,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--name",
-        default="raster",
+        default=stage,
         help="Output name beneath LOGDIR/samples; subdirectories are allowed.",
     )
     parser.add_argument("-l", "--logdir", type=Path, default=Path("results"))
@@ -111,21 +111,21 @@ def main(argv: list[str] | None = None) -> None:
 
 def select_records(
     args: argparse.Namespace,
-    sampler: RasterSampler,
+    fonts: dict[int, str],
+    glyphs: dict[int, str],
     config: DictConfig | None,
 ) -> np.ndarray:
     """Resolve requested font/glyph pairs and verify their checkpoint vocabulary."""
     import numpy as np
-    import torch
 
     if args.font_id is not None:
-        conditions = torch.tensor([[args.font_id, args.glyph_id]], dtype=torch.long)
-        sampler.validate_conditions(conditions)
+        if args.font_id not in fonts or args.glyph_id not in glyphs:
+            raise ValueError("Font/glyph IDs are absent from the checkpoint vocabulary.")
         records = np.asarray(
             [
                 [
-                    sampler.fonts[args.font_id],
-                    sampler.glyphs[args.glyph_id],
+                    fonts[args.font_id],
+                    glyphs[args.glyph_id],
                     str(args.font_id),
                     str(args.glyph_id),
                 ]
@@ -147,10 +147,8 @@ def select_records(
                 f"Requested rows [{args.start_index}, {end}) from an index with {len(records)} rows."
             )
         records = records[args.start_index : end, :4]
-        conditions = torch.from_numpy(records[:, 2:4].astype(np.int64))
-        sampler.validate_conditions(conditions)
         for font, glyph, font_id, glyph_id in records:
-            if sampler.fonts[int(font_id)] != font or sampler.glyphs[int(glyph_id)] != glyph:
+            if fonts.get(int(font_id)) != font or glyphs.get(int(glyph_id)) != glyph:
                 raise ValueError(
                     f"Index names for font/glyph IDs ({font_id}, {glyph_id}) differ from the checkpoint."
                 )
@@ -187,20 +185,8 @@ def run_sampling(args: argparse.Namespace) -> Path:
         raise ValueError("Provide --config, --index, or both --font-id and --glyph-id.")
     if (args.save_ground_truth or args.data_root is not None) and args.config is None:
         raise ValueError("--save-ground-truth and --data-root require --config.")
-    name = Path(args.name)
-    if not args.name or name.is_absolute() or ".." in name.parts or name == Path("."):
-        raise ValueError("--name must be a nonempty relative path without '..'.")
-    root = args.logdir.expanduser().resolve() / "samples"
-    output = (root / name).resolve()
-    if not output.is_relative_to(root.resolve()):
-        raise ValueError("--name must stay within the sampling output directory.")
-    if output.exists():
-        raise FileExistsError(f"Output directory already exists: {output}. Choose a new --name.")
-    checkpoint = args.resume.expanduser().resolve()
-    if checkpoint.is_dir():
-        checkpoint = checkpoint / "checkpoints" / "last.ckpt"
-    if not checkpoint.is_file():
-        raise FileNotFoundError(f"Checkpoint not found: {checkpoint}")
+    output = sampling_output(args.logdir, args.name)
+    checkpoint = resolve_checkpoint(args.resume)
 
     import numpy as np
     import torch
@@ -214,30 +200,14 @@ def run_sampling(args: argparse.Namespace) -> Path:
         config = load_config([args.config])
         if args.data_root is not None:
             config.data.root = str(args.data_root.expanduser().resolve())
-    selected_device = f"cuda:{args.gpu_id}" if args.gpu_id is not None else args.device
-    if selected_device == "auto":
-        selected_device = "cuda" if torch.cuda.is_available() else "cpu"
-    device = torch.device(selected_device)
-    if device.type not in {"cpu", "cuda"}:
-        raise ValueError("Sampling supports cpu or cuda:N devices.")
-    if device.type == "cuda":
-        if not torch.cuda.is_available():
-            raise ValueError(
-                "CUDA is unavailable; install a CUDA-enabled PyTorch build or select --device cpu."
-            )
-        if device.index is not None and device.index >= torch.cuda.device_count():
-            raise ValueError(f"CUDA device {device.index} is not visible to this process.")
-        device = torch.device(
-            "cuda", device.index if device.index is not None else torch.cuda.current_device()
-        )
-        torch.cuda.set_device(device)
+    device = resolve_device(args.device, args.gpu_id)
     sampler = RasterSampler.from_checkpoint(checkpoint, device=device, use_ema=args.ema)
     indices = sampler.sampling_steps(args.sampler, args.steps, args.eta)
     if config is not None:
         for key in ("stage", "image_size", "timesteps", "cosine_s", "raster"):
             if config.model[key] != sampler.model_config[key]:
                 raise ValueError(f"Configuration model.{key} differs from the checkpoint.")
-    records = select_records(args, sampler, config)
+    records = select_records(args, sampler.fonts, sampler.glyphs, config)
     dataset = None
     if args.save_ground_truth:
         from vecfusion.data.fonts import FontDataset
@@ -318,3 +288,52 @@ def run_sampling(args: argparse.Namespace) -> Path:
             close_readers()
     (output / "sampling.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return output
+
+
+def sampling_output(logdir: Path, name_value: str) -> Path:
+    """Validate a fresh output directory beneath LOGDIR/samples."""
+    name = Path(name_value)
+    if not name_value or name.is_absolute() or ".." in name.parts or name == Path("."):
+        raise ValueError("--name must be a nonempty relative path without '..'.")
+    root = logdir.expanduser().resolve() / "samples"
+    output = (root / name).resolve()
+    if not output.is_relative_to(root.resolve()):
+        raise ValueError("--name must stay within the sampling output directory.")
+    if output.exists():
+        raise FileExistsError(f"Output directory already exists: {output}. Choose a new --name.")
+    return output
+
+
+def resolve_checkpoint(path: Path) -> Path:
+    """Resolve a checkpoint file or a training run directory."""
+    checkpoint = path.expanduser().resolve()
+    if checkpoint.is_dir():
+        checkpoint = checkpoint / "checkpoints" / "last.ckpt"
+    if not checkpoint.is_file():
+        raise FileNotFoundError(f"Checkpoint not found: {checkpoint}")
+
+    return checkpoint
+
+
+def resolve_device(requested: str, gpu_id: int | None) -> torch.device:
+    """Select a CPU or visible CUDA device without changing CUDA visibility."""
+    import torch
+
+    selected_device = f"cuda:{gpu_id}" if gpu_id is not None else requested
+    if selected_device == "auto":
+        selected_device = "cuda" if torch.cuda.is_available() else "cpu"
+    device = torch.device(selected_device)
+    if device.type not in {"cpu", "cuda"}:
+        raise ValueError("Sampling supports cpu or cuda:N devices.")
+    if device.type == "cuda":
+        if not torch.cuda.is_available():
+            raise ValueError(
+                "CUDA is unavailable; install a CUDA-enabled PyTorch build or select --device cpu."
+            )
+        if device.index is not None and device.index >= torch.cuda.device_count():
+            raise ValueError(f"CUDA device {device.index} is not visible to this process.")
+        device = torch.device(
+            "cuda", device.index if device.index is not None else torch.cuda.current_device()
+        )
+        torch.cuda.set_device(device)
+    return device

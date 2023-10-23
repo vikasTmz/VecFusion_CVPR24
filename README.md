@@ -83,11 +83,22 @@ python main.py --config configs/raster.yaml --data-root /path/to/fonts \
 Use `--set trainer.max_steps=1000` for configuration overrides, `--print-config`
 to inspect resolved settings, and `python main.py --help` for all options.
 
-Sample raster glyphs and control-point fields into `results/samples/raster`:
+## Sampling
+
+**Stage I**: Sample raster glyphs and control-point fields into `results/samples/raster`:
 
 ```bash
 python sample_font_raster.py -r outputs/raster/checkpoints/last.ckpt --config outputs/raster/config.yaml --name raster -l results -n 1 -v --batch_size 1 --gpu-id 2
 ```
+
+**Stage II**: Generate SVG glyphs and PNG previews from those raster samples:
+
+```bash
+python sample_font.py -r outputs/vector/checkpoints/last.ckpt --raster-input results/samples/raster --name vector -l results -n 1 --batch-size 1 --gpu-id 2
+```
+
+Use `--raster-checkpoint` with `--config` or font/glyph IDs to run both stages;
+`--config` alone uses LMDB raster targets. See [sampling options](docs/sampling.md).
 
 ## Citation
 

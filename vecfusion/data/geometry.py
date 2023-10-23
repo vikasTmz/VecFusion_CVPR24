@@ -2,6 +2,7 @@
 
 import io
 import math
+from dataclasses import dataclass
 from xml.sax.saxutils import quoteattr
 
 import cairosvg
@@ -178,6 +179,70 @@ def encode_vectors(
     features[count:, : 2 * bits + 2] = 0
     loss_mask[count:, : 2 * bits + 2] = 0
     return features.T.copy(), loss_mask.T.copy()
+
+
+@dataclass
+class DecodedGlyph:
+    """Decoded cubic contours and counts of unused or adjusted predictions."""
+
+    contours: list[np.ndarray]
+    path_ids: list[int]
+    padding_points: int
+    unused_points: int
+    clipped_coordinates: int
+    closed_paths: int
+
+    def summary(self) -> dict:
+        """Return serializable geometry statistics for a sampling manifest."""
+        return {
+            "status": "ok" if self.contours else "empty",
+            "path_ids": self.path_ids,
+            "point_counts": [len(points) for points in self.contours],
+            "padding_points": self.padding_points,
+            "unused_points": self.unused_points,
+            "clipped_coordinates": self.clipped_coordinates,
+            "closed_paths": self.closed_paths,
+        }
+
+
+def decode_vectors(features: np.ndarray, max_paths: int, grid_size: int) -> DecodedGlyph:
+    """Decode D×L grid/offset/path features into closed unit-square cubic contours.
+
+    Path bits select contours; max_paths denotes padding. Complete cubic segments
+    retain sequence order. Unused points and coordinate/closure adjustments are
+    counted, and predictions without complete segments return no contours.
+    """
+    if not 1 <= max_paths <= 7 or grid_size < 2 or grid_size & (grid_size - 1):
+        raise ValueError("Use 1–7 paths and a power-of-two grid size greater than one.")
+    bits = (grid_size - 1).bit_length()
+    if features.ndim != 2 or features.shape[0] != 2 * bits + 5 or features.shape[1] == 0:
+        raise ValueError(f"Vector features must have shape {2 * bits + 5}×L with L > 0.")
+    if not np.issubdtype(features.dtype, np.floating) or not np.isfinite(features).all():
+        raise ValueError("Vector features must contain finite floating-point values.")
+    grid_bits = (features[: 2 * bits].T > 0).reshape(-1, 2, bits)
+    grid = (grid_bits * (1 << np.arange(bits))).sum(axis=-1)
+    coordinates = grid / (grid_size - 1) + features[2 * bits : 2 * bits + 2].T / (
+        25 * grid_size / 16
+    )
+    path_ids = ((features[-3:].T > 0) * (1 << np.arange(3))).sum(axis=-1)
+    decoded = DecodedGlyph(
+        [], [], int((path_ids == max_paths).sum()), int((path_ids > max_paths).sum()), 0, 0
+    )
+    for path_id in range(max_paths):
+        points = coordinates[path_ids == path_id]
+        usable = 1 + 3 * ((len(points) - 1) // 3) if len(points) >= 4 else 0
+        decoded.unused_points += len(points) - usable
+        if usable == 0:
+            continue
+        points = points[:usable].copy()
+        decoded.clipped_coordinates += int(((points < 0) | (points > 1)).sum())
+        points = points.clip(0, 1).astype(np.float32)
+        if not np.allclose(points[-1], points[0], atol=1e-6, rtol=0):
+            decoded.closed_paths += 1
+        points[-1] = points[0]
+        decoded.contours.append(points)
+        decoded.path_ids.append(path_id)
+    return decoded
 
 
 def svg_fill_rule(svg: str) -> str:

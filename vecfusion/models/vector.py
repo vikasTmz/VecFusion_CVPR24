@@ -112,6 +112,10 @@ class VectorDenoiser(nn.Module):
     def forward(self, noisy: Tensor, timesteps: Tensor, raster: Tensor) -> Tensor:
         """Map B×D×L vector features and BCHW raster fields to B×D×L noise."""
         context = self.encoder(raster)
+        return self.predict_noise(noisy, timesteps, context)
+
+    def predict_noise(self, noisy: Tensor, timesteps: Tensor, context: Tensor) -> Tensor:
+        """Predict B×D×L noise using precomputed B×S×H raster features."""
         positions = torch.arange(noisy.shape[-1], device=noisy.device)
         h = self.input(noisy.transpose(1, 2)) + self.position(positions)[None]
         time = self.time(timestep_embedding(timesteps, self.time_channels))
