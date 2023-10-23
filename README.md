@@ -23,7 +23,7 @@
 
 VecFusion trains a raster diffusion model for glyph images and control-point
 fields, followed by a raster-conditioned vector diffusion model. Both stages
-train from scratch; pretrained weights are not required.
+train from scratch.
 
 ## Installation
 
@@ -82,9 +82,12 @@ python main.py --config configs/raster.yaml --data-root /path/to/fonts \
 
 Use `--set trainer.max_steps=1000` for configuration overrides, `--print-config`
 to inspect resolved settings, and `python main.py --help` for all options.
-Use a new output directory for each run. Epoch and optimizer-step limits are totals
-for the run, including resumed training. Resume restores training state; exact
-sample order and augmentation continuation are not guaranteed.
+
+Sample raster glyphs and control-point fields into `results/samples/raster`:
+
+```bash
+python sample_font_raster.py -r outputs/raster/checkpoints/last.ckpt --config outputs/raster/config.yaml --name raster -l results -n 1 -v --batch_size 1 --gpu-id 2
+```
 
 ## Citation
 
@@ -97,5 +100,3 @@ sample order and augmentation continuation are not guaranteed.
   year={2024}
 }
 ```
-
-See [LICENSE](LICENSE) and [NOTICE](NOTICE) for licensing and acknowledgments.

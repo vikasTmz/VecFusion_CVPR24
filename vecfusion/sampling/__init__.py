@@ -1,0 +1,1 @@
+"""Checkpoint-based glyph generation."""

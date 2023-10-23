@@ -16,6 +16,7 @@ dev = ["pytest>=8.3,<9", "ruff>=0.11,<1"]
 
 [project.scripts]
 vecfusion-train = "vecfusion.training.cli:main"
+vecfusion-sample-raster = "vecfusion.sampling.cli:main"
 
 [tool.setuptools.dynamic]
 dependencies = {file = ["requirements.txt"]}
