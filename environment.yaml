@@ -1,0 +1,15 @@
+# Run from the repository root:
+#   conda env create --file environment.yaml
+#   conda activate vecfusion
+# This creates the default PyPI stack. For CPU-only wheels, create a separate
+# Python 3.11 environment and follow the instructions in requirements.txt.
+name: vecfusion
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python=3.11
+  - pip>=25.1,<27
+  # Keep Python package versions in one place; pip supplies PyTorch and its runtime.
+  - pip:
+      - -r requirements.txt

@@ -1,0 +1,34 @@
+# Initial Python 3.11 baseline for the main.py refactor.
+# Install in an isolated environment: python -m pip install -r requirements.txt
+# Direct dependencies and the training stack are pinned; this is not a full lockfile.
+# The unmodified LD_v2 entry point still needs its Lightning 1.x APIs migrated.
+# Dataset/rendering dependencies will be added when those modules are ported.
+#
+# PyTorch/torchvision are a matched pair. On Linux, the default PyPI installation
+# includes NVIDIA CUDA runtime packages; a compatible NVIDIA driver is required
+# for GPU execution. Do not also install a Conda PyTorch/CUDA runtime stack.
+# For a CPU-only environment, install these builds FIRST, then this file:
+# python -m pip install torch==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cpu
+# Other accelerator builds: https://pytorch.org/get-started/previous-versions/#v2-8-0
+
+# Training framework. Keep the pytorch_lightning import namespace during migration.
+torch==2.8.0
+torchvision==0.23.0
+pytorch-lightning==2.5.6
+torchmetrics==1.8.2
+
+# Arrays and image logging used by main.py and ldm.util.
+numpy==2.2.6
+Pillow==11.3.0
+
+# Configuration and version handling.
+omegaconf==2.3.0
+PyYAML==6.0.3
+packaging==25.0
+
+# main.py selects TensorBoardLogger by default; Lightning does not install it.
+tensorboard==2.20.0
+
+# Shared raster/vector diffusion utilities.
+einops==0.8.1
+tqdm==4.67.1
