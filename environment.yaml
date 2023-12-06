@@ -10,6 +10,7 @@ channels:
 dependencies:
   - python=3.11
   - pip>=25.1,<27
+  - cairo>=1.18,<2
   # Keep Python package versions in one place; pip supplies PyTorch and its runtime.
   - pip:
       - -r requirements.txt

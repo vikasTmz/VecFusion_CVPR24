@@ -1,0 +1,11 @@
+VecFusion: Vector Font Generation with Diffusion (CVPR 2024)
+https://arxiv.org/abs/2312.10540
+
+The diffusion training and convolutional network components build on the
+CompVis latent-diffusion project, released under the MIT license. Its copyright
+notice is preserved in LICENSE.
+
+The vector denoiser uses the BERT-style post-normalization attention and
+feed-forward architecture, with diffusion timestep and raster conditioning.
+SVG parsing and rasterization are provided by separately installed dependencies,
+which retain their respective licenses.

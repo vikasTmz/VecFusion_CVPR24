@@ -16,7 +16,86 @@
 <sup>3</sup> Google Research 
 <sup>4</sup> University of Toronto
 
-[![arXiv](https://img.shields.io/badge/arXiv-2604.11792-b31b1b.svg?logo=arXiv)](https://arxiv.org/abs/2312.10540)
+[![arXiv](https://img.shields.io/badge/arXiv-2312.10540-b31b1b.svg?logo=arXiv)](https://arxiv.org/abs/2312.10540)
 [![Project Page](https://img.shields.io/badge/Project_Page-vikastmz.github.io/VecFusion/-111111.svg)](https://vikastmz.github.io/VecFusion/)
 
 </div>
+
+VecFusion trains a raster diffusion model for glyph images and control-point
+fields, followed by a raster-conditioned vector diffusion model. Both stages
+train from scratch; pretrained weights are not required.
+
+## Installation
+
+Use Python 3.11. From the repository root:
+
+```bash
+conda env create --file environment.yaml
+conda activate vecfusion
+python -m pip install -e . --no-deps
+```
+
+The environment installs the Python dependencies and Cairo for SVG rendering.
+GPU training requires a compatible NVIDIA driver. For a CPU-only environment:
+
+```bash
+conda create -n vecfusion-cpu -c conda-forge python=3.11 pip cairo
+conda activate vecfusion-cpu
+python -m pip install torch==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cpu
+python -m pip install -e .
+```
+
+## Data
+
+Place `glyphs.lmdb`, `train.npy`, and `val.npy` in a data directory. LMDB contains
+UTF-8 SVG glyphs; the indexes identify their font and glyph IDs. See the
+[data format](docs/data.md) for keys, index columns, and SVG requirements.
+
+## Training
+
+```bash
+# Stage 1: raster diffusion
+python main.py --config configs/raster.yaml --data-root /path/to/fonts \
+  --accelerator gpu --devices 0, --output-dir outputs/raster
+
+# Stage 2: vector diffusion
+python main.py --config configs/vector.yaml --data-root /path/to/fonts \
+  --accelerator gpu --devices 0, --output-dir outputs/vector
+```
+
+The vector stage trains on raster fields computed from the SVG targets, so its
+training command does not need a raster-stage checkpoint. Use
+`--accelerator cpu --devices 1` for CPU execution.
+
+Each run saves `config.yaml`, dataset metadata, CSV/TensorBoard logs, and
+`checkpoints/last.ckpt`. The best checkpoints are selected by EMA validation loss.
+
+```bash
+# Resume model, optimizer, and EMA state
+python main.py --config outputs/raster/config.yaml \
+  --resume outputs/raster/checkpoints/last.ckpt
+
+# Check one training batch and one validation batch without saving checkpoints
+python main.py --config configs/raster.yaml --data-root /path/to/fonts \
+  --batch-size 1 --num-workers 0 --fast-dev-run
+```
+
+Use `--set trainer.max_steps=1000` for configuration overrides, `--print-config`
+to inspect resolved settings, and `python main.py --help` for all options.
+Use a new output directory for each run. Epoch and optimizer-step limits are totals
+for the run, including resumed training. Resume restores training state; exact
+sample order and augmentation continuation are not guaranteed.
+
+## Citation
+
+```bibtex
+@inproceedings{thamizharasan2024vecfusion,
+  title={VecFusion: Vector Font Generation with Diffusion},
+  author={Thamizharasan, Vikas and Liu, Difan and Agarwal, Shantanu and Fisher, Matthew
+          and Gharbi, Micha\"el and Wang, Oliver and Jacobson, Alec and Kalogerakis, Evangelos},
+  booktitle={Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition},
+  year={2024}
+}
+```
+
+See [LICENSE](LICENSE) and [NOTICE](NOTICE) for licensing and acknowledgments.
